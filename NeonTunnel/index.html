@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Neon Tunnel Experience</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1a1a;
+      overflow: hidden;
+      cursor: crosshair;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth * devicePixelRatio;
+  canvas.height = window.innerHeight * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+}
+resize();
+window.addEventListener('resize', resize);
+
+const NEON = '#e6ff00';
+const RING_COUNT = 18;
+const SPAWN_INTERVAL = 150;
+const EXPAND_SPEED = 1;
+const MAX_SCALE = 22;
+const ROTATION_SPEED = 0.004;
+
+const tunnels = [];
+
+class Tunnel {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.rings = [];
+    this.age = 0;
+    this.spawnTimer = 0;
+    this.rotation = Math.random() * Math.PI * 2;
+    this.rotDir = Math.random() > 0.5 ? 1 : -1;
+    this.dead = false;
+    this.sides = 4 + Math.floor(Math.random() * 3) * 2 + 2; // 6, 8, or 10 sides
+  }
+
+  update(dt) {
+    this.age += dt;
+    this.rotation += ROTATION_SPEED * this.rotDir * dt;
+    this.spawnTimer += dt;
+
+    while (this.spawnTimer >= SPAWN_INTERVAL && this.rings.length < RING_COUNT) {
+      this.rings.push({ scale: 0.1, opacity: 1 });
+      this.spawnTimer -= SPAWN_INTERVAL;
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.scale += EXPAND_SPEED * (dt / 16);
+      r.opacity = Math.max(0, 1 - r.scale / MAX_SCALE);
+      if (r.opacity <= 0) this.rings.splice(i, 1);
+    }
+
+    if (this.rings.length === RING_COUNT && this.rings.every(r => r.opacity <= 0)) {
+      this.dead = true;
+    }
+    if (this.rings.length === 0 && this.age > RING_COUNT * SPAWN_INTERVAL + 2000) {
+      this.dead = true;
+    }
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+
+    const sorted = [...this.rings].sort((a, b) => b.scale - a.scale);
+
+    // Draw connecting lines between adjacent rings
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const outer = sorted[i];
+      const inner = sorted[i + 1];
+      const outerAlpha = outer.opacity * 0.25;
+      if (outerAlpha <= 0.01) continue;
+
+      ctx.strokeStyle = `rgba(230, 255, 0, ${outerAlpha})`;
+      ctx.lineWidth = 0.5;
+
+      for (let v = 0; v < this.sides; v++) {
+        const angle = this.rotation + (v / this.sides) * Math.PI * 2;
+        const outerSize = outer.scale * 20;
+        const innerSize = inner.scale * 20;
+
+        const ox = Math.cos(angle) * outerSize;
+        const oy = Math.sin(angle) * outerSize;
+        const ix = Math.cos(angle) * innerSize;
+        const iy = Math.sin(angle) * innerSize;
+
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ix, iy);
+        ctx.stroke();
+      }
+    }
+
+    // Draw each ring polygon
+    for (const ring of sorted) {
+      if (ring.opacity <= 0.01) continue;
+      const size = ring.scale * 20;
+
+      // Glow layer
+      ctx.strokeStyle = `rgba(230, 255, 0, ${ring.opacity * 0.15})`;
+      ctx.lineWidth = 4;
+      ctx.shadowColor = NEON;
+      ctx.shadowBlur = 15 * ring.opacity;
+      this.drawPolygon(ctx, size);
+
+      // Crisp main line
+      ctx.strokeStyle = `rgba(230, 255, 0, ${ring.opacity * 0.9})`;
+      ctx.lineWidth = 1.2;
+      ctx.shadowBlur = 6 * ring.opacity;
+      this.drawPolygon(ctx, size);
+
+      ctx.shadowBlur = 0;
+    }
+
+    ctx.restore();
+  }
+
+  drawPolygon(ctx, radius) {
+    ctx.beginPath();
+    for (let i = 0; i <= this.sides; i++) {
+      const angle = this.rotation + (i / this.sides) * Math.PI * 2;
+      const x = Math.cos(angle) * radius;
+      const y = Math.sin(angle) * radius;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+}
+
+canvas.addEventListener('click', (e) => {
+  tunnels.push(new Tunnel(e.clientX, e.clientY));
+});
+
+let lastTime = performance.now();
+
+function animate(now) {
+  const dt = Math.min(now - lastTime, 50);
+  lastTime = now;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Draw background
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+  for (let i = tunnels.length - 1; i >= 0; i--) {
+    tunnels[i].update(dt);
+    tunnels[i].draw(ctx);
+    if (tunnels[i].dead) tunnels.splice(i, 1);
+  }
+
+  requestAnimationFrame(animate);
+}
+
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
