@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Fractal Lightning</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #090909;
+    cursor: crosshair;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+  }
+  #console {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    width: clamp(240px, 32vw, 440px);
+    max-height: min(70vh, 520px);
+    background: rgba(9, 9, 9, 0.55);
+    border: 1px solid rgba(255, 214, 78, 0.35);
+    border-radius: 4px;
+    color: #ffd64e;
+    font: 12px/1.45 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    padding: 8px 10px 10px;
+    overflow-y: auto;
+    pointer-events: none;
+    z-index: 10;
+    box-shadow: 0 0 24px rgba(255, 214, 78, 0.08);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+  }
+  #console.hidden { display: none; }
+  #console .header {
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    border-bottom: 1px solid rgba(255, 214, 78, 0.25);
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    font-size: 11px;
+    opacity: 0.9;
+  }
+  #console .line {
+    white-space: pre-wrap;
+    word-break: break-word;
+    opacity: 0.92;
+  }
+  #console::-webkit-scrollbar { width: 6px; }
+  #console::-webkit-scrollbar-track { background: transparent; }
+  #console::-webkit-scrollbar-thumb {
+    background: rgba(255, 214, 78, 0.25);
+    border-radius: 3px;
+  }
+  @media (max-width: 540px) {
+    #console {
+      top: 8px;
+      right: 8px;
+      left: 8px;
+      width: auto;
+      max-height: 40vh;
+      font-size: 11px;
+    }
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="console" class="hidden">
+  <div class="header">⚡ strike log</div>
+  <div id="console-body"></div>
+</div>
+<script>
+(() => {
+  const DEBUG = true;
+
+  const BOLT_COLOR = '#ffd64e';
+  const BG_COLOR   = '#090909';
+
+  const DEPTH            = 7;
+  const BRANCH_CHANCE    = 0.08;
+  const BRANCH_MAX_DEPTH = 3;
+  const MAIN_BOLTS_MIN   = 5;
+  const MAIN_BOLTS_MAX   = 8;
+  const REVEAL_MS        = 260;
+  const FADE_MS          = 650;
+
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+
+  const consoleEl = document.getElementById('console');
+  const consoleBody = document.getElementById('console-body');
+  const MAX_LOG_LINES = 120;
+
+  if (DEBUG) consoleEl.classList.remove('hidden');
+
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function pad3(n) { return n < 10 ? '00' + n : n < 100 ? '0' + n : '' + n; }
+  function timestamp() {
+    const d = new Date();
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${pad3(d.getMilliseconds())}`;
+  }
+  function log(msg) {
+    if (!DEBUG) return;
+    const line = document.createElement('div');
+    line.className = 'line';
+    line.textContent = `[${timestamp()}] ${msg}`;
+    consoleBody.appendChild(line);
+    while (consoleBody.childElementCount > MAX_LOG_LINES) {
+      consoleBody.removeChild(consoleBody.firstChild);
+    }
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+
+  let strikeCounter = 0;
+  const strikes = new Map(); // strikeId -> { clickTime, remaining }
+
+  let dpr = 1, viewW = 0, viewH = 0;
+
+  function resize() {
+    dpr   = Math.max(1, window.devicePixelRatio || 1);
+    viewW = window.innerWidth;
+    viewH = window.innerHeight;
+    canvas.width  = Math.floor(viewW * dpr);
+    canvas.height = Math.floor(viewH * dpr);
+    canvas.style.width  = viewW + 'px';
+    canvas.style.height = viewH + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = BG_COLOR;
+    ctx.fillRect(0, 0, viewW, viewH);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function generateBolt(sx, sy, ex, ey, displacement, depth, branchDepth) {
+    let segs = [{ x1: sx, y1: sy, x2: ex, y2: ey }];
+    const branches = [];
+    let disp = displacement;
+
+    for (let i = 0; i < depth; i++) {
+      const next = [];
+      for (let j = 0; j < segs.length; j++) {
+        const s = segs[j];
+        const mx = (s.x1 + s.x2) / 2;
+        const my = (s.y1 + s.y2) / 2;
+        const dx = s.x2 - s.x1;
+        const dy = s.y2 - s.y1;
+        // perpendicular unit vector
+        const len = Math.hypot(dx, dy) || 1;
+        const px = -dy / len;
+        const py =  dx / len;
+        const offset = (Math.random() * 2 - 1) * disp;
+        const nmx = mx + px * offset;
+        const nmy = my + py * offset;
+        next.push({ x1: s.x1, y1: s.y1, x2: nmx, y2: nmy });
+        next.push({ x1: nmx, y1: nmy, x2: s.x2, y2: s.y2 });
+
+        if (branchDepth < BRANCH_MAX_DEPTH && Math.random() < BRANCH_CHANCE) {
+          // spawn a sub-bolt going off at an angle, ~70% of remaining length
+          const remX = s.x2 - nmx;
+          const remY = s.y2 - nmy;
+          const angle = (Math.random() * 0.6 - 0.3) + (Math.random() < 0.5 ? -0.4 : 0.4);
+          const cos = Math.cos(angle), sin = Math.sin(angle);
+          const rx = (remX * cos - remY * sin) * 0.7;
+          const ry = (remX * sin + remY * cos) * 0.7;
+          branches.push(generateBolt(
+            nmx, nmy, nmx + rx, nmy + ry,
+            disp * 0.7,
+            Math.max(2, depth - 2),
+            branchDepth + 1
+          ));
+        }
+      }
+      segs = next;
+      disp *= 0.5;
+    }
+    return { segs, branches, depthLevel: branchDepth };
+  }
+
+  function spawnFlash(cx, cy) {
+    const count = MAIN_BOLTS_MIN + Math.floor(Math.random() * (MAIN_BOLTS_MAX - MAIN_BOLTS_MIN + 1));
+    const baseDisp = Math.min(viewW, viewH) * 0.15;
+    const now = performance.now();
+    const strikeId = ++strikeCounter;
+    const targets = [];
+
+    for (let i = 0; i < count; i++) {
+      // pick a random point along the viewport edge as the target
+      const edge = Math.floor(Math.random() * 4);
+      let tx, ty;
+      const pad = 4;
+      if (edge === 0) { tx = Math.random() * viewW; ty = -pad; }
+      else if (edge === 1) { tx = viewW + pad; ty = Math.random() * viewH; }
+      else if (edge === 2) { tx = Math.random() * viewW; ty = viewH + pad; }
+      else { tx = -pad; ty = Math.random() * viewH; }
+
+      const bolt = generateBolt(cx, cy, tx, ty, baseDisp, DEPTH, 0);
+      bolt.bornAt = now + i * 18; // slight stagger
+      bolt.alpha  = 1;
+      bolt.strikeId = strikeId;
+      activeBolts.push(bolt);
+      targets.push(`(${Math.round(tx)},${Math.round(ty)})`);
+    }
+
+    strikes.set(strikeId, { clickTime: now, remaining: count });
+    log(`strike #${strikeId} start  origin=(${Math.round(cx)},${Math.round(cy)})  bolts=${count}`);
+    log(`strike #${strikeId} expand → ${targets.join(' ')}`);
+  }
+
+  function onBoltExpired(bolt, expiredAt) {
+    const id = bolt.strikeId;
+    if (id == null) return;
+    const s = strikes.get(id);
+    if (!s) return;
+    s.remaining--;
+    if (s.remaining <= 0) {
+      const lifetime = Math.round(expiredAt - s.clickTime);
+      log(`strike #${id} end    lifetime=${lifetime}ms`);
+      strikes.delete(id);
+    }
+  }
+
+  function strokePath(points, alphaMul) {
+    if (points.length < 2) return;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // halo
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = `rgba(255,214,78,${0.15 * alphaMul})`;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.stroke();
+
+    // mid glow
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = `rgba(255,214,78,${0.5 * alphaMul})`;
+    ctx.stroke();
+
+    // bright core
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(255,214,78,${1.0 * alphaMul})`;
+    ctx.stroke();
+  }
+
+  function drawBolt(bolt, progress, alpha) {
+    if (progress <= 0) return;
+    const segs = bolt.segs;
+    const visibleCount = Math.max(1, Math.floor(progress * segs.length));
+    // segments are in order start→end after midpoint subdivision (push order preserves it)
+    const points = new Array(visibleCount + 1);
+    points[0] = { x: segs[0].x1, y: segs[0].y1 };
+    for (let i = 0; i < visibleCount; i++) {
+      points[i + 1] = { x: segs[i].x2, y: segs[i].y2 };
+    }
+    const branchAlpha = alpha * Math.pow(0.7, bolt.depthLevel || 0);
+    strokePath(points, branchAlpha);
+
+    // branches inherit progress
+    for (let i = 0; i < bolt.branches.length; i++) {
+      drawBolt(bolt.branches[i], progress, alpha * 0.6);
+    }
+  }
+
+  const activeBolts = [];
+
+  function frame(t) {
+    // motion-trail fade pass
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(9,9,9,0.18)';
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    if (activeBolts.length) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = activeBolts.length - 1; i >= 0; i--) {
+        const b = activeBolts[i];
+        const age = t - b.bornAt;
+        if (age < 0) continue;
+        const reveal = Math.min(1, age / REVEAL_MS);
+        let alpha = 1;
+        if (age > REVEAL_MS) {
+          alpha = 1 - (age - REVEAL_MS) / FADE_MS;
+        }
+        if (alpha <= 0) {
+          activeBolts.splice(i, 1);
+          onBoltExpired(b, t);
+          continue;
+        }
+        drawBolt(b, reveal, alpha);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  function handleClick(clientX, clientY) {
+    spawnFlash(clientX, clientY);
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
+    handleClick(e.clientX, e.clientY);
+  });
+  canvas.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches.length) {
+      const t = e.touches[0];
+      handleClick(t.clientX, t.clientY);
+    }
+    e.preventDefault();
+  }, { passive: false });
+})();
+</script>
+</body>
+</html>
