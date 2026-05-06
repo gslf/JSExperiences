@@ -1,6 +1,8 @@
 # JSExperiences
 Browser based experimentations with JavaScript
 
+### NeonTunnel
+Mouse generated neon tunnel
 
-- **NeonTunnel:** mouse generated 2D tunnels.
-- **Thunderstrike:** fractal lightning bolts radiating out to the screen edges.
+### Thunderstrike
+Fractal lightning bolts radiating out to the screen edges.
